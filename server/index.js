@@ -4,7 +4,9 @@ import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai"
 import { ChatGroq } from "@langchain/groq"
-import { Annotation, StateGraph } from "@langchain/langgraph";
+import { Annotation, MemorySaver, MessagesAnnotation, StateGraph } from "@langchain/langgraph";
+import { ToolNode } from "@langchain/langgraph/prebuilt";
+import { TavilySearch } from "@langchain/tavily";
 const app = express();
 app.use(express.json());
 const port = process.env.PORT || 3000;
@@ -34,13 +36,24 @@ const port = process.env.PORT || 3000;
 //     model: "gemini-4-hydrogen",
 // })
 
+
+
+const tool = new TavilySearch({
+    maxResults: 5,
+    topic: "general",
+
+});
+
+const checkpointer = new MemorySaver()
+const tools = [tool]
+const toolNode = new ToolNode(tools)
 //groq
 const llm = new ChatGroq({
     model: "openai/gpt-oss-120b",
     temperature: 0.7,
-    maxTokens: 100,
+    maxTokens: 200,
     maxRetries: 2
-})
+}).bindTools(tools)
 
 // app.post("/ai", async (req, res) => {
 //     const { input } = req.body;
@@ -52,29 +65,52 @@ const llm = new ChatGroq({
 // })
 
 //using langgraph
-const State = Annotation.Root({
-    prompt: Annotation,
-    aiMsg: Annotation
-})
+// const State = Annotation.Root({
+//     prompt: Annotation,
+//     aiMsg: Annotation
+// })
 
-const callLLM = async (State) => {
+
+
+
+const callLLM = async (state) => {
     const response = await llm.invoke([
         { role: "system", content: "you are a assistent and your name is motabhai." },
-        { role: "human", content: State.prompt }
+        // { role: "human", content: state.messages[0].content }
+        ...state.messages
     ])
-    return { aiMsg: response.content }
+    return { messages: [response] }
 }
 
-const graph = new StateGraph(State)
+const shouldContinue = async (state) => {
+    const lastMessage = state.messages[state.messages.length - 1]
+    if (lastMessage.tool_calls?.length > 0) {
+        return "tools"
+    } else {
+        return "__end__"
+    }
+}
+
+const graph = new StateGraph(MessagesAnnotation)
     .addNode("agent", callLLM)
+    .addNode("tools", toolNode)
     .addEdge("__start__", "agent")
-    .addEdge("agent", "__end__")
-    .compile();
+    .addEdge("tools", "agent")
+    .addConditionalEdges("agent", shouldContinue)
+    .compile({ checkpointer: checkpointer });
 
 app.post("/ai", async (req, res) => {
     const { input } = req.body;
-    const response = await graph.invoke({ prompt: input });
-    return res.status(200).json({ "ai:": response.aiMsg })
+    const response = await graph.invoke({
+        messages: [
+            {
+                role: "user",
+                content: input
+            }
+        ]
+    }, { configurable: { thread_id: "1" } });
+
+    return res.status(200).json({ "ai:": response.messages[response.messages.length - 1].content })
 })
 
 app.listen(port, () => {
