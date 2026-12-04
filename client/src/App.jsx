@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 
+const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
+
 function extractReply(data) {
   if (!data || typeof data !== "object") return "";
   const raw = data["ai:"] ?? data.ai ?? data.response ?? "";
@@ -19,11 +21,11 @@ function getAxiosErrorMessage(err) {
           : err.message;
     return status
       ? `Server returned ${status}${detail ? `: ${detail}` : ""}`
-      : detail || "Failed to reach the server. Is it running on port 3000?";
+      : detail || "Failed to reach the server.";
   }
   return err instanceof Error
     ? err.message
-    : "Failed to reach the server. Is it running on port 3000?";
+    : "Failed to reach the server.";
 }
 
 export default function App() {
@@ -53,7 +55,7 @@ export default function App() {
     setLoading(true);
 
     try {
-      const { data } = await axios.post("/ai", { input: trimmed });
+      const { data } = await axios.post(`${API_URL}/ai`, { input: trimmed });
       const replyText = extractReply(data) || "Empty response received.";
       setMessages((prev) => [
         ...prev,
@@ -95,7 +97,7 @@ export default function App() {
           <span className="status-dot" aria-hidden="true" />
           <div>
             <h1>AI Chatbot</h1>
-            <p className="subtitle">POST /ai</p>
+            <p className="subtitle">by motabhai</p>
           </div>
         </div>
         {messages.length > 0 && (

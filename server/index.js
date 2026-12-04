@@ -1,6 +1,7 @@
 dotenv.config();
 import express from "express";
 import dotenv from "dotenv";
+import cors from "cors";
 import { GoogleGenAI } from "@google/genai";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai"
 import { ChatGroq } from "@langchain/groq"
@@ -8,6 +9,15 @@ import { Annotation, MemorySaver, MessagesAnnotation, StateGraph } from "@langch
 import { ToolNode } from "@langchain/langgraph/prebuilt";
 import { TavilySearch } from "@langchain/tavily";
 const app = express();
+const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:5173")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/$/, ""))
+    .filter(Boolean);
+app.use(
+    cors({
+        origin: allowedOrigins,
+    })
+);
 app.use(express.json());
 const port = process.env.PORT || 3000;
 
@@ -99,18 +109,30 @@ const graph = new StateGraph(MessagesAnnotation)
     .addConditionalEdges("agent", shouldContinue)
     .compile({ checkpointer: checkpointer });
 
-app.post("/ai", async (req, res) => {
-    const { input } = req.body;
-    const response = await graph.invoke({
-        messages: [
-            {
-                role: "user",
-                content: input
-            }
-        ]
-    }, { configurable: { thread_id: "1" } });
+app.get("/", (req, res) => {
+    return res.status(200).json({ status: "ok" });
+});
 
-    return res.status(200).json({ "ai:": response.messages[response.messages.length - 1].content })
+app.post("/ai", async (req, res) => {
+    try {
+        const { input } = req.body;
+        if (!input || typeof input !== "string" || !input.trim()) {
+            return res.status(400).json({ error: "Input is required." });
+        }
+        const response = await graph.invoke({
+            messages: [
+                {
+                    role: "user",
+                    content: input
+                }
+            ]
+        }, { configurable: { thread_id: "1" } });
+
+        return res.status(200).json({ "ai:": response.messages[response.messages.length - 1].content })
+    } catch (error) {
+        console.error("Error in /ai:", error);
+        return res.status(500).json({ error: error.message || "Internal server error" });
+    }
 })
 
 app.listen(port, () => {
