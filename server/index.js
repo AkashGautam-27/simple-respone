@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import { GoogleGenAI } from "@google/genai";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai"
 import { ChatGroq } from "@langchain/groq"
+import { Annotation, StateGraph } from "@langchain/langgraph";
 const app = express();
 app.use(express.json());
 const port = process.env.PORT || 3000;
@@ -41,13 +42,39 @@ const llm = new ChatGroq({
     maxRetries: 2
 })
 
-app.post("/ai", async (req, res) => {
-    const { input } = req.body;
+// app.post("/ai", async (req, res) => {
+//     const { input } = req.body;
+//     const response = await llm.invoke([
+//         { role: "system", content: "you are a assistent and your name is motabhai." },
+//         { role: "human", content: input }
+//     ])
+//     return res.status(200).json({ "ai:": response.content })
+// })
+
+//using langgraph
+const State = Annotation.Root({
+    prompt: Annotation,
+    aiMsg: Annotation
+})
+
+const callLLM = async (State) => {
     const response = await llm.invoke([
         { role: "system", content: "you are a assistent and your name is motabhai." },
-        { role: "human", content: input }
+        { role: "human", content: State.prompt }
     ])
-    return res.status(200).json({ "ai:": response.content })
+    return { aiMsg: response.content }
+}
+
+const graph = new StateGraph(State)
+    .addNode("agent", callLLM)
+    .addEdge("__start__", "agent")
+    .addEdge("agent", "__end__")
+    .compile();
+
+app.post("/ai", async (req, res) => {
+    const { input } = req.body;
+    const response = await graph.invoke({ prompt: input });
+    return res.status(200).json({ "ai:": response.aiMsg })
 })
 
 app.listen(port, () => {
